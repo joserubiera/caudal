@@ -165,7 +165,7 @@ function snapshot(ym) {
 }
 
 /* ---------- Estadísticas mensuales ---------- */
-const txIn = ym => S.tx.filter(x => ymOf(x.date) === ym);
+const txIn = ym => S.tx.filter(x => periodOf(x) === ym);
 function monthStats(ym, uptoRef = true) {
   let list = txIn(ym);
   if (uptoRef && ym === curYM()) list = list.filter(x => x.date <= todayISO());
@@ -427,6 +427,7 @@ function insights(ym, opts = {}) {
   }
 
   if (pendingTx().length) add('gold', `${pendingTx().length} movimientos por categorizar`, 'Mientras no tengan categoría, el quesito, los topes y los consejos no son exactos. Asígnala desde el aviso del Resumen: se hace por grupos de concepto.', 80);
+  if (isCur && typeof savingsAccs === 'function' && savingsAccs().length) { const sf = savingsFlow(ym); if (sf.out + sf.spent > 0 && sf.net < sf.inn * 0.5) add('warn', `Estás tirando del ahorro: ${money0(sf.out + sf.spent)} este mes`, `Has metido ${money0(sf.inn)} y sacado o gastado ${money0(sf.out + sf.spent)} desde tu cuenta de ahorro. Lo que de verdad ahorras este mes son ${money0(sf.net)}. Mira la tarjeta "Hasta la nómina" para ajustar el gasto diario.`, 74); }
   // 12. Copia de seguridad
   const lb = S.settings.lastBackup;
   if (S.tx.length > 15 && (!lb || (Date.now() - new Date(lb).getTime()) / 864e5 > 14)) add('gold', 'Haz una copia de seguridad', lb ? `La última fue el ${fmtDate(lb.slice(0, 10))}. Guarda una en Archivos o iCloud desde Ajustes.` : 'Aún no tienes ninguna. Tus datos viven solo en este iPhone: exporta una copia desde Ajustes → Copia de seguridad.', 66);
@@ -548,12 +549,16 @@ function viewHome() {
     <div><span>${isCur ? 'Comprometido' : 'Neto del mes'}</span><b class="num">${isCur ? money0(snap.committed) : money0(ms.net)}</b></div></div></section>`;
   if (isCur) h += accountsStrip();
   h += pendingBanner();
+  h += dupBanner();
+  if (isCur) h += paydayCard();
   if (isCur) h += todayCard();
+  if (isCur) h += antCard();
   h += `<div class="kpis"><div class="kpi"><span>Ingresos</span><b class="num pos">${money0(ms.income)}</b></div>
     <div class="kpi"><span>Gastos</span><b class="num">${money0(ms.expense)}</b></div>
     <div class="kpi"><span>Balance del mes</span><b class="num ${ms.net < 0 ? 'neg' : ''}">${money0(ms.net)}</b></div>
     <div class="kpi"><span>Tasa de ahorro</span><b class="num">${ms.income ? pct(ms.rate) : '—'}</b></div></div>`;
 
+  if (isCur) h += savingsCard(false);
   h += yoyCard(ym);
   // Previsión
   if (isCur) {
@@ -710,7 +715,7 @@ function planBudgets() {
 }
 function planSavings() {
   const t = todayISO(), saved = savingsAt(t), free = round2(saved - sum(S.goals, g => goalSaved(g.id)));
-  let h = `<section class="hero"><div class="lab">Ahorro apartado</div><div class="big num">${bigMoney(saved)}</div><div class="note">Sigue en tu cuenta pero no cuenta como liquidez disponible</div>
+  let h = savingsCard(true) + `<section class="hero"><div class="lab">Ahorro apartado</div><div class="big num">${bigMoney(saved)}</div><div class="note">Sigue en tu cuenta pero no cuenta como liquidez disponible</div>
     <div class="split"><div><span>En objetivos</span><b class="num">${money0(saved - free)}</b></div><div><span>Libre</span><b class="num">${money0(free)}</b></div><div><span>Este mes</span><b class="num">${money0(sum(S.savings.filter(s => ymOf(s.date) === curYM()), s => s.amount))}</b></div></div></section>`;
   h += `<div class="btns" style="margin-bottom:14px"><button class="btn gold" data-act="saveIn">${IC.plus}Apartar</button><button class="btn ghost" data-act="saveOut">Retirar</button></div>`;
   h += `<div class="sec-title">Objetivos de ahorro<button class="link" data-act="goalNew">Nuevo</button></div>`;
@@ -1027,14 +1032,15 @@ function frequentItems(n = 8, type = null) {
     const nc = normConcept(x.concept); if (!nc) continue;
     const age = (now - new Date(x.date + 'T12:00').getTime()) / 864e5; if (age > 180 || age < -1) continue;
     const k = `${x.type}|${nc}|${x.cat}`;
-    const e = (g[k] ||= {concept: x.concept, cat: x.cat, type: x.type, n: 0, score: 0, amounts: [], last: ''});
+    const e = (g[k] ||= {concept: x.concept, cat: x.cat, type: x.type, n: 0, score: 0, amounts: [], last: '', accs: {}});
+    e.accs[accOf(x)] = (e.accs[accOf(x)] || 0) + 1;
     e.n++; e.score += Math.exp(-age / 45) * (weekday(x.date) === wd ? 1.6 : 1);
     e.amounts.push([x.date, x.amount]);
     if (x.date >= e.last) { e.last = x.date; e.concept = x.concept; }
   }
   return Object.values(g).filter(e => e.n >= 2).sort((a, b) => b.score - a.score).slice(0, n).map(e => {
     const am = e.amounts.sort((a, b) => b[0].localeCompare(a[0])).slice(0, 5).map(a => a[1]).sort((a, b) => a - b);
-    return {concept: e.concept, cat: e.cat, type: e.type, amount: am[Math.floor(am.length / 2)]};
+    return {concept: e.concept, cat: e.cat, type: e.type, amount: am[Math.floor(am.length / 2)], acc: Object.entries(e.accs).sort((a, b) => b[1] - a[1])[0]?.[0]};
   });
 }
 function todayCard() {
@@ -1054,16 +1060,16 @@ function todayCard() {
 }
 function quickAdd(i) {
   const q = ui._quick?.[i]; if (!q) return;
-  const x = {id: uid(), type: q.type, cat: q.cat, amount: q.amount, concept: q.concept, date: todayISO(), note: '', ts: Date.now()};
+  const x = {id: uid(), type: q.type, cat: q.cat, amount: q.amount, concept: q.concept, date: todayISO(), note: '', ts: Date.now(), acc: q.acc && S.accounts.some(a => a.id === q.acc && !a.archived) ? q.acc : defAcc().id};
   S.tx.push(x); save(); render();
-  toast(`Añadido: ${q.concept} · ${money(q.amount)}`, 'Deshacer', () => { S.tx = S.tx.filter(t => t.id !== x.id); save(); render(); });
+  toast(`Añadido: ${q.concept} · ${money(q.amount)}${S.accounts.length > 1 ? ' · ' + accById(x.acc).name : ''}`, 'Deshacer', () => { S.tx = S.tx.filter(t => t.id !== x.id); save(); render(); });
 }
 /* Pulsación larga en los atajos */
 (() => {
   let timer = null, fired = false;
   document.addEventListener('touchstart', e => {
     const b = e.target.closest('[data-quick]'); if (!b) return;
-    fired = false; timer = setTimeout(() => { fired = true; const q = ui._quick[+b.dataset.quick]; if (q) txForm(null, {type: q.type, cat: q.cat, amount: q.amount, concept: q.concept}); }, 480);
+    fired = false; timer = setTimeout(() => { fired = true; const q = ui._quick[+b.dataset.quick]; if (q) txForm(null, {type: q.type, cat: q.cat, amount: q.amount, concept: q.concept, acc: q.acc}); }, 480);
   }, {passive: true});
   const cancel = () => clearTimeout(timer);
   document.addEventListener('touchmove', cancel, {passive: true});
@@ -1227,7 +1233,7 @@ function buildImport() {
   const used = new Set(), seen = new Set();
   for (const m of out) {
     const md = new Date(m.date + 'T12:00').getTime();
-    const hit = S.tx.find(t => !used.has(t.id) && t.type === m.type && Math.abs(t.amount - m.amount) < 0.01 && Math.abs(new Date(t.date + 'T12:00').getTime() - md) <= 3 * 864e5);
+    const hit = S.tx.find(t => !used.has(t.id) && t.type === m.type && Math.abs(t.amount - m.amount) < 0.01 && Math.abs(new Date(t.date + 'T12:00').getTime() - md) <= 5 * 864e5);
     const key = `${m.date}|${m.amount}|${normConcept(m.raw)}`;
     m.dup = !!hit || seen.has(key); if (hit) used.add(hit.id); seen.add(key);
     m.on = !m.dup;
@@ -1452,6 +1458,7 @@ document.addEventListener('click', e => {
   if (d.swdup) return duplicateTx(d.swdup);
   if (d.qfill) {
     const q = ui._qfill[+d.qfill]; if (!q) return;
+    if (typeof renderTxForm === 'function' && q.acc) { readTxInputs(); Object.assign(form, {type: q.type, cat: q.cat, amount: q.amount, concept: q.concept, acc: q.acc}); return renderTxForm(); }
     form.type = q.type; form.cat = q.cat; $$('[data-ttype]').forEach(b => b.classList.toggle('on', b.dataset.ttype === q.type));
     $('#fAmount').value = String(q.amount).replace('.', ','); $('#fConcept').value = q.concept; $('#fCats').innerHTML = catGrid(); return;
   }
@@ -1803,7 +1810,7 @@ function boot() {
 boot();
 
 /* =========================================================
-   Caudal 1.2.1 · Cuentas, traspasos, cierre de mes, comparación
+   Caudal 1.3.1 · Cuentas, traspasos, cierre de mes, comparación
    interanual, modo privado, simulador y reglas aprendidas.
    (Solo declaraciones de función y listeners: se cargan al final.)
    ========================================================= */
@@ -1839,7 +1846,7 @@ function txRow(x) {
   }
   const c = catById(x.cat), a = accById(accOf(x));
   return `<div class="sw"><div class="sw-act"><button data-swdup="${x.id}">Duplicar</button><button class="del" data-swdel="${x.id}">Eliminar</button></div><button class="item" data-edit="${x.id}"><div class="avatar" style="background:${c.color}">${esc(initials(c.name))}</div>
-    <div class="grow"><div class="t ell">${esc(x.concept || c.name)}</div><div class="s ell">${esc(c.name)}${multi ? ` · <span class="acc-tag" style="--ac:${a.color}">${esc(a.name)}</span>` : ''} · ${fmtDate(x.date)}${x.rec ? ' · <span class="pill gold">Recibo</span>' : ''}</div></div>
+    <div class="grow"><div class="t ell">${esc(x.concept || c.name)}</div><div class="s ell">${periodOf(x) !== ymOf(x.date) ? `<span class="pill gold">Cuenta en ${MONTHS_S[ymParts(periodOf(x))[1] - 1]}</span> ` : ''}${esc(c.name)}${multi ? ` · <span class="acc-tag" style="--ac:${a.color}">${esc(a.name)}</span>` : ''} · ${fmtDate(x.date)}${x.rec ? ' · <span class="pill gold">Recibo</span>' : ''}</div></div>
     <div class="a num ${x.type === 'ingreso' ? 'pos' : ''}">${signed(x.amount, x.type)}</div></button></div>`;
 }
 
@@ -1854,7 +1861,7 @@ function txForm(x, preset = {}) {
 function renderTxForm() {
   const edit = !!form.id, multi = activeAccounts().length > 1, T = form.type === 'transfer';
   const concepts = [...new Set(S.tx.slice(-400).map(t => t.concept).filter(Boolean))].slice(-150);
-  const accChips = (key, label) => `<div class="sub" style="margin:0 4px 8px">${label}</div><div class="chips" style="padding-top:0">${activeAccounts().map(a => `<button class="chip ${form[key] === a.id ? 'on' : ''}" data-faccsel="${key}|${a.id}"><i class="dot" style="background:${a.color}"></i>${esc(a.name)}${a.bank ? ` <span class="muted" style="font-weight:400">· ${esc(a.bank)}</span>` : ''}</button>`).join('')}</div>`;
+  const accChips = (key, label) => `<div class="sub" style="margin:0 4px 8px">${label}</div><div class="chips accs" style="padding-top:0">${activeAccounts().map(a => `<button class="chip ${form[key] === a.id ? 'on' : ''}" data-faccsel="${key}|${a.id}"><i class="dot" style="background:${a.color}"></i>${esc(a.name)}${a.bank ? ` <span class="muted" style="font-weight:400">· ${esc(a.bank)}</span>` : ''}</button>`).join('')}</div>`;
   openSheet(`<div class="sheet-h"><button data-close style="color:var(--ink2);font-weight:500">Cancelar</button><h3>${edit ? 'Editar' : 'Nuevo'} movimiento</h3><button data-act="txSave">Guardar</button></div>
     <div class="seg"><button data-ttx="gasto" class="${form.type === 'gasto' ? 'on' : ''}">Gasto</button><button data-ttx="ingreso" class="${form.type === 'ingreso' ? 'on' : ''}">Ingreso</button>${multi || T ? `<button data-ttx="transfer" class="${T ? 'on' : ''}">Traspaso</button>` : ''}</div>
     ${!edit && !T && (ui._qfill = frequentItems(10)).length ? `<div class="chips" style="padding-top:0">${ui._qfill.map((q, i) => `<button class="chip" data-qfill="${i}"><i class="dot" style="background:${catById(q.cat).color}"></i>${esc(q.concept)} · ${money(q.amount)}</button>`).join('')}</div>` : ''}
@@ -1863,6 +1870,7 @@ function renderTxForm() {
     <div class="form"><div class="field"><label>Concepto</label><input id="fConcept" list="concepts" placeholder="${T ? 'Traspaso' : 'p. ej. Mercadona'}" value="${esc(form.concept)}" autocomplete="off"></div>
       <div class="field"><label>Fecha</label><input id="fDate" type="date" value="${form.date}"></div>
       <div class="field"><label>Nota</label><input id="fNote" placeholder="Opcional" value="${esc(form.note || '')}"></div>
+      ${periodField()}
       ${!edit ? `<div class="field"><label style="width:auto;flex:1">${T ? 'Repetir cada mes' : 'Repetir cada mes (recibo)'}</label><label class="switch" style="width:51px"><input type="checkbox" id="fRepeat"><i></i></label></div>` : ''}</div>
     <datalist id="concepts">${concepts.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
     ${T ? `<p class="sub" style="text-align:center;margin-top:-4px">Un traspaso entre tus cuentas no es gasto ni ingreso: cambia el saldo de cada cuenta pero no tu total.</p>` : `<div class="sub" style="margin:0 4px 8px">Categoría</div><div class="catgrid" id="fCats">${catGrid()}</div>`}
@@ -1881,6 +1889,7 @@ function txSave() {
   const date = $('#fDate').value || todayISO();
   const data = T ? {type: 'transfer', cat: null, acc: form.acc, accTo: form.accTo, amount, concept: $('#fConcept').value.trim() || 'Traspaso', date, note: $('#fNote').value.trim()}
     : {type: form.type, cat: form.cat, acc: form.acc || defAcc().id, amount, concept: $('#fConcept').value.trim(), date, note: $('#fNote').value.trim()};
+  if (!T) { const pv = $('#fPeriod')?.value; if (pv) data.period = pv; else data.period = undefined; }
   ui.lastAcc = data.acc;
   if (form.id) { const t = S.tx.find(t => t.id === form.id); Object.assign(t, data); if (!T) delete t.accTo; }
   else if ($('#fRepeat')?.checked) {
@@ -1927,6 +1936,7 @@ function accForm(a) {
     <div class="chips" style="padding-top:0">${purposes.map(p => `<button class="chip" data-apurpose="${p}">${p}</button>`).join('')}</div>
     <div class="form">${isNew ? `<div class="field"><label>Saldo actual</label><input id="aBal" inputmode="decimal" placeholder="0,00 €"></div>`
       : `<div class="field"><label>Saldo inicial</label><input id="aBal" inputmode="decimal" value="${String(x.initialBalance).replace('.', ',')}"></div><div class="field"><label>A fecha de</label><input id="aDate" type="date" value="${x.initialDate}"></div>`}
+      <div class="field"><label style="width:auto;flex:1">Es cuenta de ahorro</label><label class="switch"><input type="checkbox" id="aSav" ${(a ? isSavingsAcc(a) : false) ? 'checked' : ''}><i></i></label></div>
       <div class="field"><label style="width:auto;flex:1">Cuenta principal</label><label class="switch"><input type="checkbox" id="aDef" ${x.isDefault ? 'checked' : ''} ${x.isDefault ? 'disabled' : ''}><i></i></label></div></div>
     ${isNew ? '<p class="sub" style="margin:-6px 4px 14px">Pon lo que ves hoy en el banco. Los movimientos anteriores que importes en esta cuenta se usarán para el histórico sin alterar este saldo.</p>' : `<p class="sub" style="margin:-6px 4px 14px">Saldo de hoy calculado: <b>${money(accBalanceAt(a, todayISO()))}</b>. Para corregirlo es más fácil usar "Cuadrar saldo".</p>`}
     <div class="form"><div class="colors">${accColors().map(c => `<button data-acolor="${c}" class="${x.color === c ? 'on' : ''}" style="background:${c}"></button>`).join('')}</div></div>
@@ -1934,7 +1944,7 @@ function accForm(a) {
 }
 function accSave() {
   const name = $('#aName').value.trim(); if (!name) return toast('Ponle un nombre a la cuenta');
-  const ib = $('#aIban').value.trim(), data = {name, bank: $('#aBank').value.trim(), purpose: $('#aPurpose').value.trim(), color: form.accColor, iban: /^\d{4}$/.test(ib) ? '···' + ib : ib.toUpperCase().replace(/\s+/g, '')};
+  const ib = $('#aIban').value.trim(), data = {name, bank: $('#aBank').value.trim(), purpose: $('#aPurpose').value.trim(), color: form.accColor, savings: $('#aSav').checked, iban: /^\d{4}$/.test(ib) ? '···' + ib : ib.toUpperCase().replace(/\s+/g, '')};
   let a;
   if (form.accId) { a = accById(form.accId); Object.assign(a, data, {initialBalance: parseAmount($('#aBal').value), initialDate: $('#aDate').value || a.initialDate}); }
   else { a = {id: uid(), ...data, initialBalance: parseAmount($('#aBal').value), initialDate: todayISO()}; S.accounts.push(a); }
@@ -1959,9 +1969,11 @@ function settingsSheet() {
     <div class="sub" style="margin:0 4px 6px">CUENTAS Y BANCOS</div>
     <div class="list">${S.accounts.map(a => `<button class="item" data-accedit="${a.id}" style="${a.archived ? 'opacity:.5' : ''}"><i class="dot" style="background:${a.color}"></i><div class="grow"><div class="t">${esc(a.name)}${a.isDefault ? ' <span class="pill">Principal</span>' : ''}${a.archived ? ' <span class="pill">Archivada</span>' : ''}</div><div class="s ell">${esc(a.bank || 'Sin banco')}${a.purpose ? ' · ' + esc(a.purpose) : ''}</div></div><b class="num">${money0(accBalanceAt(a, t))}</b></button>`).join('')}</div>
     <button class="btn ghost" data-act="accNew" style="margin-bottom:18px">${IC.plus}Añadir cuenta</button>
+    <div class="sub" style="margin:0 4px 6px">NÓMINA Y RETOS</div>
+    <div class="btns" style="margin-bottom:18px"><button class="btn ghost sm" style="width:100%" data-act="paySet">Nómina y día de cobro</button><button class="btn ghost sm" style="width:100%" data-act="antSet">Gastos hormiga</button></div>
     <div class="sub" style="margin:0 4px 6px">CATEGORÍAS</div>
     <div class="list">${S.categories.map(c => `<button class="item" data-catedit="${c.id}"><i class="dot" style="background:${c.color}"></i><div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${c.type === 'gasto' ? 'Gasto' : 'Ingreso'}${c.group ? ' · ' + GROUPS[c.group] : ''}${c.budget ? ' · tope ' + money0(c.budget) : ''}</div></div>${IC.chev}</button>`).join('')}</div>
-    <div class="btns" style="margin-bottom:18px"><button class="btn ghost sm" style="width:100%" data-act="catNew">${IC.plus}Nueva categoría</button><button class="btn ghost sm" style="width:100%" data-act="rules">Lo aprendido (${Object.keys(S.rules || {}).length})</button></div>
+    <div class="btns" style="margin-bottom:18px"><button class="btn ghost sm" style="width:100%" data-act="catNew">${IC.plus}Nueva categoría</button><button class="btn ghost sm" style="width:100%" data-act="dups">Revisar duplicados</button><button class="btn ghost sm" style="width:100%" data-act="rules">Lo aprendido (${Object.keys(S.rules || {}).length})</button></div>
     <div class="sub" style="margin:0 4px 6px">COPIA DE SEGURIDAD</div>
     <div class="card"><div class="row between"><div><b>Última copia</b><div class="sub">${lb ? fmtDateLong(lb.slice(0, 10)) + ' ' + lb.slice(0, 4) : 'Nunca'}</div></div><span class="pill ${!lb ? 'neg' : (Date.now() - new Date(lb)) / 864e5 > 14 ? 'warn' : 'pos'}">${!lb ? 'Pendiente' : (Date.now() - new Date(lb)) / 864e5 > 14 ? 'Antigua' : 'Al día'}</span></div>
     <p class="sub">${S.tx.length} movimientos · ${S.accounts.length} cuentas · ${S.recurring.length} recibos · ${S.goals.length} objetivos. Guarda la copia en iCloud Drive para protegerte si borras la app o cambias de iPhone.</p>
@@ -1971,7 +1983,7 @@ function settingsSheet() {
     <p class="sub" style="margin:0 4px 18px">Carga el Excel o CSV de tu banco en la cuenta que elijas. Detecta duplicados y categoriza solo.</p>
     <div class="sub" style="margin:0 4px 6px">DATOS</div>
     <div class="btns" style="margin-bottom:10px"><button class="btn ghost sm" style="width:100%" data-act="demo">Cargar datos de ejemplo</button><button class="btn ghost sm" style="width:100%;color:var(--neg)" data-act="wipe">Borrar todo</button></div>
-    <p class="sub" style="text-align:center;margin-top:16px">Caudal 1.2.1 · Tus datos se guardan solo en este dispositivo.</p>`);
+    <p class="sub" style="text-align:center;margin-top:16px">Caudal 1.3.1 · Tus datos se guardan solo en este dispositivo.</p>`);
   $('#restoreIn').addEventListener('change', e => e.target.files[0] && importBackup(e.target.files[0]));
 }
 
@@ -2220,4 +2232,263 @@ document.addEventListener('click', e => {
   S.accounts.push(a); IMP.acc = a.id; IMP.how = 'cuenta nueva'; save();
   const y = $('#sheet').scrollTop; importPreview(); $('#sheet').scrollTop = y;
   toast(lb ? `Cuenta creada con el saldo del extracto (${money(lb.bal)} a ${fmtDate(lb.date)})` : 'Cuenta creada. Pon su saldo actual desde la tarjeta de la cuenta');
+});
+/* =========================================================
+   Caudal 1.2.2 · Revisión de duplicados y traspasos sin emparejar
+   ========================================================= */
+function txOrigin(x) { return x.imported ? 'Importado' : x.rec ? 'Recibo automático' : 'Manual'; }
+function dupKey(a, b) { return [a, b].sort().join('~'); }
+function findSuspects() {
+  const ign = new Set(S.settings.dupIgnore || []), out = {dups: [], recs: [], transfers: []};
+  const L = S.tx.filter(x => x.type === 'gasto' || x.type === 'ingreso').slice().sort((a, b) => a.date.localeCompare(b.date));
+  const day = d => new Date(d + 'T12:00').getTime() / 864e5;
+  const used = new Set();
+  for (let i = 0; i < L.length; i++) {
+    const a = L[i], da = day(a.date);
+    for (let j = i + 1; j < L.length; j++) {
+      const b = L[j], dd = day(b.date) - da; if (dd > 5) break;
+      if (ign.has(dupKey(a.id, b.id)) || used.has(a.id) || used.has(b.id)) continue;
+      const bankA = !!(a.imported || a.bk), bankB = !!(b.imported || b.bk);
+      // 1) Mismo movimiento registrado dos veces (a mano + extracto, o extracto importado dos veces)
+      if (a.type === b.type && accOf(a) === accOf(b) && !(bankA && bankB)) { // dos líneas del propio banco nunca son duplicado entre sí
+        const diff = Math.abs(a.amount - b.amount), tol = Math.max(0.02, Math.max(a.amount, b.amount) * 0.02);
+        const oa = a.imported ? 'i' : a.rec ? 'r' : 'm', ob = b.imported ? 'i' : b.rec ? 'r' : 'm';
+        const mixed = bankA !== bankB && !(oa === 'r' && ob === 'r');
+        const sameManual = !mixed && diff < 0.01 && dd === 0 && normConcept(a.concept) === normConcept(b.concept);
+        const toks = x => normConcept(x.concept + ' ' + (x.note || '')).split(' ').filter(w => w.length > 3 && !['importado', 'cargo', 'automatico', 'compra', 'recibo'].includes(w));
+        const ta = toks(a), tb = toks(b), similar = ta.some(w => tb.some(v => v.includes(w) || w.includes(v))) || (a.cat === b.cat && a.cat !== PEND) || a.cat === PEND || b.cat === PEND;
+        if ((mixed && diff <= tol && similar) || sameManual) {
+          out.dups.push({a, b, level: mixed ? 'alto' : 'bajo'}); used.add(a.id); used.add(b.id); continue;
+        }
+        // 2) Recibo automático + cargo real del banco con importe distinto (luz, agua…)
+        const r = a.rec && b.imported ? [a, b] : b.rec && a.imported ? [b, a] : null;
+        if (r && a.type === 'gasto') {
+          const tA = normConcept(r[0].concept).split(' ').filter(w => w.length > 3), tB = normConcept(r[1].concept);
+          const ratio = Math.min(a.amount, b.amount) / Math.max(a.amount, b.amount);
+          if ((tA.some(w => tB.includes(w)) || r[0].cat === r[1].cat) && ratio > 0.6) { out.recs.push({a: r[0], b: r[1], level: 'alto'}); used.add(a.id); used.add(b.id); continue; }
+        }
+      }
+      // 3) Traspaso entre tus cuentas importado como gasto en una e ingreso en otra
+      const xw = x => /transfer|traspaso|ahorro|rubiera/i.test((x.concept || '') + ' ' + (x.note || ''));
+      if (a.type !== b.type && accOf(a) !== accOf(b) && Math.abs(a.amount - b.amount) < 0.01 && dd <= 3 && xw(a) && xw(b)) {
+        const g = a.type === 'gasto' ? a : b, inc = a.type === 'gasto' ? b : a;
+        out.transfers.push({g, inc}); used.add(a.id); used.add(b.id);
+      }
+    }
+  }
+  return out;
+}
+function suspectsCount() { const s = findSuspects(); return s.dups.filter(p => p.level === 'alto').length + s.recs.length + s.transfers.length; }
+function dupBanner() {
+  const n = suspectsCount(); if (!n) return '';
+  return `<button class="pend-banner warnb" data-act="dups"><span class="pb-n num">${n}</span><span class="grow"><b>Posibles duplicados por revisar</b><small>Movimientos que podrían estar contados dos veces. Revísalos para que los números sean fieles.</small></span>${IC.right}</button>`;
+}
+function dupRow(x, act) {
+  const c = x.type === 'transfer' ? null : catById(x.cat);
+  return `<div class="dup-row"><div class="grow"><div class="t ell">${esc(x.concept || c?.name || '—')}</div><div style="margin:3px 0 1px"><span class="pill ${x.imported ? '' : x.rec ? 'gold' : 'pos'}">${txOrigin(x)}</span></div><div class="s ell">${fmtDate(x.date)} ${x.date.slice(2, 4)} · ${esc(c?.name || '')}${S.accounts.length > 1 ? ' · ' + esc(accById(accOf(x)).name) : ''}</div>${x.note && x.imported ? `<div class="s ell">${esc(x.note.replace(/^Importado · /, ''))}</div>` : ''}</div>
+    <div style="text-align:right"><b class="num ${x.type === 'ingreso' ? 'pos' : ''}">${signed(x.amount, x.type)}</b>${act ? `<button class="link" style="display:block;margin-top:4px;font-size:13px;color:var(--neg)" data-dupdel="${x.id}">Borrar este</button>` : ''}</div></div>`;
+}
+function dupSheet() {
+  const s = findSuspects(), n = s.dups.length + s.recs.length + s.transfers.length;
+  if (!n) { openSheet(`<div class="sheet-h"><span style="width:60px"></span><h3>Duplicados</h3><button data-close>Cerrar</button></div><div class="card"><div class="empty"><b>Todo en orden</b>No he encontrado movimientos contados dos veces ni traspasos sin emparejar.</div></div>
+    <p class="sub" style="text-align:center">Para una comprobación final, compara el saldo de cada cuenta con el de tu banco (tarjeta de la cuenta → Cuadrar saldo).</p>`); return; }
+  ui._dups = s;
+  openSheet(`<div class="sheet-h"><span style="width:60px"></span><h3>Revisar duplicados</h3><button data-close>Hecho</button></div>
+    <p class="sub" style="margin:-4px 4px 12px">He encontrado ${n} caso${n > 1 ? 's' : ''} que podría${n > 1 ? 'n' : ''} estar inflando tus gastos o ingresos. Decide en cada uno; si dos cargos iguales son reales (dos cafés el mismo día), pulsa "No es duplicado" y no volveré a preguntarte.</p>
+    ${s.dups.length ? `<div class="sec-title">Mismo movimiento dos veces<small>${s.dups.length}</small></div>${s.dups.map((p, i) => `<div class="card dup-card"><span class="pill ${p.level === 'alto' ? 'warn' : ''}">Probabilidad ${p.level === 'alto' ? 'alta' : 'baja'}</span>${dupRow(p.a, true)}${dupRow(p.b, true)}
+      <button class="btn sm ghost" style="width:100%;margin-top:8px" data-dupok="${p.a.id}~${p.b.id}">No es duplicado, son dos distintos</button></div>`).join('')}` : ''}
+    ${s.recs.length ? `<div class="sec-title">Recibo automático + cargo real<small>${s.recs.length}</small></div><p class="sub" style="margin:-4px 4px 10px">El recibo se registró solo con su importe previsto y luego importaste el cargo real del banco. Lo normal es quedarse con el del banco.</p>
+      ${s.recs.map(p => `<div class="card dup-card">${dupRow(p.a)}${dupRow(p.b)}<div class="btns" style="margin-top:8px"><button class="btn sm gold" style="width:100%" data-dupkeepreal="${p.a.id}~${p.b.id}">Quedarme con el del banco</button><button class="btn sm ghost" style="width:100%" data-dupok="${p.a.id}~${p.b.id}">Son distintos</button></div></div>`).join('')}` : ''}
+    ${s.transfers.length ? `<div class="sec-title">Traspasos entre tus cuentas<small>${s.transfers.length}</small></div><p class="sub" style="margin:-4px 4px 10px">Sale de una cuenta tuya y entra en otra el mismo importe. Si es un traspaso, ahora cuenta como gasto y como ingreso a la vez.</p>
+      ${s.transfers.map(p => `<div class="card dup-card">${dupRow(p.g)}${dupRow(p.inc)}<div class="btns" style="margin-top:8px"><button class="btn sm gold" style="width:100%" data-dupxfer="${p.g.id}~${p.inc.id}">Convertir en traspaso</button><button class="btn sm ghost" style="width:100%" data-dupok="${p.g.id}~${p.inc.id}">No es traspaso</button></div></div>`).join('')}` : ''}`);
+}
+function dupRefresh() { save(); render(); const y = $('#sheet').scrollTop; dupSheet(); $('#sheet').scrollTop = y; }
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act="dups"],[data-dupdel],[data-dupok],[data-dupkeepreal],[data-dupxfer]'); if (!el) return; const d = el.dataset;
+  if (d.act === 'dups') return dupSheet();
+  if (d.dupdel) {
+    const x = S.tx.find(t => t.id === d.dupdel); if (!x) return;
+    if (x.rec) { const r = S.recurring.find(r => r.id === x.rec); if (r && !r.skips.includes(ymOf(x.date))) r.skips.push(ymOf(x.date)); }
+    S.tx = S.tx.filter(t => t.id !== x.id); dupRefresh();
+    return toast('Duplicado eliminado', 'Deshacer', () => { S.tx.push(x); if (x.rec) { const r = S.recurring.find(r => r.id === x.rec); if (r) r.skips = r.skips.filter(m => m !== ymOf(x.date)); } dupRefresh(); });
+  }
+  if (d.dupok) { const [a, b] = d.dupok.split('~'); (S.settings.dupIgnore ||= []).push(dupKey(a, b)); return dupRefresh(); }
+  if (d.dupkeepreal) {
+    const [ri, bi] = d.dupkeepreal.split('~'), r = S.tx.find(t => t.id === ri), real = S.tx.find(t => t.id === bi);
+    const rec = S.recurring.find(x => x.id === r.rec); if (rec && !rec.skips.includes(ymOf(r.date))) rec.skips.push(ymOf(r.date));
+    real.rec = r.rec; real.recKey = r.recKey; if (real.cat === PEND) real.cat = r.cat;
+    S.tx = S.tx.filter(t => t.id !== ri); dupRefresh(); return toast('Te quedas con el cargo real del banco');
+  }
+  if (d.dupxfer) {
+    const [gi, ii] = d.dupxfer.split('~'), g = S.tx.find(t => t.id === gi), inc = S.tx.find(t => t.id === ii);
+    S.tx = S.tx.filter(t => t.id !== gi && t.id !== ii);
+    S.tx.push({id: uid(), type: 'transfer', cat: null, acc: accOf(g), accTo: accOf(inc), amount: g.amount, concept: 'Traspaso', date: g.date, note: g.note || '', ts: Date.now(), imported: g.imported || inc.imported});
+    dupRefresh(); return toast(`Traspaso ${accById(accOf(g)).name} → ${accById(accOf(inc)).name}`);
+  }
+});
+/* =========================================================
+   Caudal 1.3 · Hasta la nómina, ahorro neto real, gastos hormiga
+   y nómina de fin de mes contada en el mes que financia.
+   (Solo funciones y listeners: se cargan al final.)
+   ========================================================= */
+
+/* ---------- Mes al que cuenta cada movimiento ---------- */
+function payShiftCfg() {
+  const s = S.settings;
+  if (!s.payShift) {
+    // Primera vez: activado, desde el día 25, ingresos de 300 € o más de Nómina
+    // y de cualquier categoría de ingreso que se repita casi todos los meses.
+    const byCat = {};
+    for (const x of S.tx) if (x.type === 'ingreso' && x.amount >= 300) (byCat[x.cat] ||= new Set()).add(ymOf(x.date));
+    const cats = catsOf('ingreso').filter(c => /n[oó]mina/i.test(c.name) || (byCat[c.id]?.size || 0) >= 4).map(c => c.id);
+    s.payShift = {on: true, day: 25, min: 300, cats};
+  }
+  return s.payShift;
+}
+function isPayroll(x) { const c = payShiftCfg(); return x.type === 'ingreso' && c.cats.includes(x.cat) && x.amount >= c.min; }
+function periodOf(x) {
+  if (x.period) return x.period;
+  const ym = ymOf(x.date);
+  if (S.settings.payShift?.on !== false && isPayroll(x) && +x.date.slice(8) >= payShiftCfg().day) return addMonths(ym, 1);
+  return ym;
+}
+
+/* ---------- Cuentas de ahorro ---------- */
+function isSavingsAcc(a) { return a.savings !== undefined ? !!a.savings : /ahorro|inversi/i.test(a.purpose || ''); }
+function savingsAccs() { return S.accounts.filter(isSavingsAcc); }
+function spendAccs() { return S.accounts.filter(a => !isSavingsAcc(a)); }
+
+/* ---------- 1 · Hasta la nómina ---------- */
+function nextPayday() {
+  const pays = S.tx.filter(isPayroll).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
+  if (S.settings.payDayManual) {
+    const t = todayISO(); let ym = curYM(), d = `${ym}-${pad(Math.min(S.settings.payDayManual, daysIn(ym)))}`;
+    if (d <= t || pays.some(p => periodOf(p) === addMonths(curYM(), 1))) { ym = addMonths(ym, 1); d = `${ym}-${pad(Math.min(S.settings.payDayManual, daysIn(ym)))}`; }
+    return {date: d, est: false};
+  }
+  if (!pays.length) return null;
+  const off = pays.map(p => Math.round((new Date(p.date + 'T12:00') - new Date(periodOf(p) + '-01T12:00')) / 864e5)).sort((a, b) => a - b);
+  const med = off[Math.floor(off.length / 2)];
+  const paidThis = pays.some(p => periodOf(p) === curYM()), paidNext = pays.some(p => periodOf(p) === addMonths(curYM(), 1));
+  let per = paidNext ? addMonths(curYM(), 2) : paidThis ? addMonths(curYM(), 1) : curYM();
+  let d = new Date(per + '-01T12:00'); d.setDate(d.getDate() + med);
+  let ds = iso(d);
+  if (ds < todayISO()) { d = new Date(addMonths(per, 1) + '-01T12:00'); d.setDate(d.getDate() + med); ds = iso(d); }
+  const wd = (new Date(ds + 'T12:00').getDay() + 6) % 7; // fin de semana → viernes anterior
+  if (wd >= 5) { const x = new Date(ds + 'T12:00'); x.setDate(x.getDate() - (wd - 4)); ds = iso(x); }
+  return {date: ds, est: true, amount: pays[0].amount};
+}
+function untilPayday() {
+  const np = nextPayday(); if (!np) return null;
+  const t = todayISO(), days = Math.max(1, Math.round((new Date(np.date + 'T12:00') - new Date(t + 'T12:00')) / 864e5));
+  const spend = sum(spendAccs(), a => accBalanceAt(a, t));
+  const apart = savingsAt(t);
+  // recibos que se cobrarán antes de la nómina en tus cuentas de gasto
+  let committed = 0;
+  for (const ym of [curYM(), addMonths(curYM(), 1)]) for (const p of pendingRecurring(ym)) if (p.date > t && p.date < np.date && p.type === 'gasto' && !isSavingsAcc(accById(p.r.acc || defAcc().id))) committed += p.amount;
+  const free = round2(spend - apart - committed);
+  const spentToday = sum(S.tx.filter(x => x.date === t && x.type === 'gasto' && !isSavingsAcc(accById(accOf(x)))), x => x.amount);
+  // El cupo diario se calcula con lo que tenías al empezar el día (lo gastado hoy ya ha salido del saldo)
+  return {np, days, spend: round2(spend), apart, committed: round2(committed), free, perDay: (free + spentToday) / days, spentToday, savBal: sum(savingsAccs(), a => accBalanceAt(a, t))};
+}
+function paydayCard() {
+  const u = untilPayday();
+  if (!u) return `<div class="card pay-card"><div class="row between"><h2 style="margin:0">Hasta la nómina</h2></div><p class="sub" style="margin:8px 0 10px">Indica el día en que sueles cobrar para calcular cuánto puedes gastar cada día.</p><button class="btn sm ghost" data-act="paySet" style="width:100%">Configurar día de cobro</button></div>`;
+  const neg = u.free < 0, ok = !neg && u.spentToday <= u.perDay;
+  return `<div class="card pay-card ${neg ? 'bad' : ''}"><div class="row between"><h2 style="margin:0">Hasta la nómina</h2><button class="pill" data-act="paySet">${fmtDate(u.np.date)} · ${u.days} día${u.days > 1 ? 's' : ''}</button></div>
+    <div class="row" style="align-items:flex-end;gap:14px;margin:12px 0 6px"><div><div class="sub">${neg ? 'Te faltan' : 'Puedes gastar'}</div><div class="forecast-num num ${neg ? 'neg' : ''}">${money(Math.abs(neg ? u.free : u.perDay))}${neg ? '' : '<span class="sub" style="font-size:15px"> /día</span>'}</div></div>
+    <div class="grow"></div><div style="text-align:right"><div class="sub">Hoy llevas</div><b class="num ${ok ? 'pos' : 'warn'}" style="font-size:18px">${money(u.spentToday)}</b></div></div>
+    ${!neg ? `<div class="bar" style="height:8px"><i class="${u.spentToday > u.perDay ? 'warn' : 'pos'}" style="width:${clamp(u.perDay ? u.spentToday / u.perDay : 1, 0, 1) * 100}%"></i></div>` : ''}
+    <p class="sub" style="margin:8px 0 0;line-height:1.45">${neg ? `Para llegar a la nómina sin números rojos tendrías que sacar ${money0(-u.free)} del ahorro (tienes ${money0(u.savBal)}). Recorta lo posible estos ${u.days} días.` : `${money0(u.free)} libres ahora en tus cuentas de gasto${u.committed ? ` tras ${money0(u.committed)} de recibos pendientes` : ''}${u.apart ? ` y ${money0(u.apart)} apartados` : ''}. ${u.spentToday > u.perDay ? 'Hoy vas por encima: mañana te tocará algo menos.' : 'Si sigues así, llegas sin tocar el ahorro.'}`}</p></div>`;
+}
+
+/* ---------- 2 · Ahorro neto real ---------- */
+function savingsFlow(ym) {
+  const ids = new Set(savingsAccs().map(a => a.id)); let inn = 0, out = 0, spent = 0, interest = 0;
+  for (const x of S.tx) {
+    if (ymOf(x.date) !== ym) continue;
+    if (x.type === 'transfer') { const f = ids.has(accOf(x)), t = ids.has(x.accTo); if (t && !f) inn += x.amount; else if (f && !t) out += x.amount; }
+    else if (ids.has(accOf(x))) { if (x.type === 'ingreso') interest += x.amount; else spent += x.amount; }
+  }
+  return {inn: round2(inn), out: round2(out), spent: round2(spent), interest: round2(interest), net: round2(inn + interest - out - spent)};
+}
+function savingsCard(full) {
+  if (!savingsAccs().length) return full ? `<div class="card"><h2>Ahorro neto real</h2><p class="sub">Marca tu cuenta de ahorro (Ajustes → Cuentas → "Es cuenta de ahorro") para ver cuánto ahorras de verdad cada mes.</p></div>` : '';
+  const ym = curYM(), f = savingsFlow(ym), months = rangeMonths(12).filter(m => m >= firstDataYM()), flows = months.map(m => ({m, ...savingsFlow(m)}));
+  const y = curYM().slice(0, 4), ytd = sum(flows.filter(x => x.m.startsWith(y)), x => x.net);
+  const max = Math.max(1, ...flows.map(x => Math.abs(x.net)));
+  const bars = flows.map(x => `<div class="sb"><div class="sb-col"><i class="${x.net < 0 ? 'neg' : ''}" style="height:${Math.abs(x.net) / max * 100}%;${x.net < 0 ? 'top:50%' : 'bottom:50%'}"></i></div><span>${MONTHS_S[ymParts(x.m)[1] - 1][0]}</span></div>`).join('');
+  const back = f.out + f.spent;
+  return `<div class="card"><div class="row between"><h2 style="margin:0">Ahorro neto real</h2><span class="pill ${f.net < 0 ? 'neg' : 'pos'}">${monthShort(ym)}: ${f.net >= 0 ? '+' : '−'}${money0(Math.abs(f.net))}</span></div>
+    <div class="tri" style="margin-top:12px"><div><span>Metido</span><b class="num pos">${money0(f.inn + f.interest)}</b></div><div><span>Sacado / gastado</span><b class="num ${back ? 'neg' : ''}">${money0(back)}</b></div><div><span>En ${y}</span><b class="num ${ytd < 0 ? 'neg' : ''}">${money0(ytd)}</b></div></div>
+    <div class="sbars">${bars}</div>
+    <p class="sub" style="margin:8px 0 0;line-height:1.45">${back > 0 ? `Este mes has metido ${money0(f.inn)} pero ${f.out ? `has sacado ${money0(f.out)}` : ''}${f.out && f.spent ? ' y ' : ''}${f.spent ? `has pagado ${money0(f.spent)} con la tarjeta de la cuenta de ahorro` : ''}. Lo que de verdad se queda es ${money0(f.net)}.` : f.inn ? 'Este mes no has tocado el ahorro. Así sí.' : 'Este mes aún no has metido nada en el ahorro.'}${full ? ' Cuenta como ahorro: traspasos a tus cuentas de ahorro + intereses − lo que sacas − lo que gastas desde ellas.' : ''}</p></div>`;
+}
+
+/* ---------- 4 · Reto gastos hormiga ---------- */
+function antCfg() { return Object.assign({limit: 5, goal: 20}, S.settings.ant || {}); }
+function weekStart(d) { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() - weekday(d)); return iso(x); }
+function antWeek(ws) {
+  const c = antCfg(), we = iso(new Date(new Date(ws + 'T12:00').getTime() + 6 * 864e5));
+  const L = S.tx.filter(x => x.type === 'gasto' && !x.rec && x.amount < c.limit && x.date >= ws && x.date <= we);
+  return {ws, we, n: L.length, total: round2(sum(L, x => x.amount))};
+}
+function antCard() {
+  const c = antCfg(), ws = weekStart(todayISO()), w = antWeek(ws);
+  const prev = []; for (let i = 1; i <= 8; i++) { const d = new Date(ws + 'T12:00'); d.setDate(d.getDate() - 7 * i); prev.push(antWeek(iso(d))); }
+  const withData = prev.filter(p => p.ws >= firstDataYM() + '-01'), avg = withData.length ? sum(withData, p => p.total) / withData.length : w.total;
+  let streak = 0; for (const p of withData) { if (p.total <= c.goal) streak++; else break; }
+  const r = w.total / c.goal, left = c.goal - w.total, daysLeft = 7 - weekday(todayISO());
+  return `<div class="card ant"><div class="row between"><h2 style="margin:0">Reto gastos hormiga</h2><button class="pill" data-act="antSet">&lt; ${money0(c.limit)} · máx. ${money0(c.goal)}/sem</button></div>
+    <div class="row" style="align-items:flex-end;margin:12px 0 6px"><div><div class="sub">Esta semana</div><div class="forecast-num num ${r > 1 ? 'neg' : ''}">${money(w.total)}<span class="sub" style="font-size:15px"> / ${money0(c.goal)}</span></div></div><div class="grow"></div>
+    <div style="text-align:right"><div class="sub">${w.n} compras</div><b class="${left >= 0 ? 'pos' : 'neg'}">${left >= 0 ? `Te quedan ${money(left)}` : `Te pasas ${money(-left)}`}</b></div></div>
+    <div class="bar" style="height:8px"><i class="${r > 1 ? 'neg' : r > .8 ? 'warn' : 'gold'}" style="width:${clamp(r, 0, 1) * 100}%"></i></div>
+    <p class="sub" style="margin:8px 0 0;line-height:1.45">${streak ? `${streak} semana${streak > 1 ? 's' : ''} seguida${streak > 1 ? 's' : ''} cumpliendo el reto. ` : ''}Tu media es ${money0(avg)}/semana: ${money0(avg * 52)} al año en compras de menos de ${money0(c.limit)}.${left > 0 && daysLeft > 0 ? ` Margen: ${money(left / daysLeft)}/día hasta el domingo.` : ''}</p></div>`;
+}
+
+/* ---------- Ajustes rápidos ---------- */
+function paySetSheet() {
+  const c = payShiftCfg(), np = nextPayday();
+  openSheet(`<div class="sheet-h"><button data-close style="color:var(--ink2);font-weight:500">Cancelar</button><h3>Nómina</h3><button data-act="paySave">Guardar</button></div>
+    <div class="sub" style="margin:0 4px 6px">DÍA DE COBRO</div>
+    <div class="form"><div class="field"><label style="width:auto;flex:1">Día fijo de cobro</label><input id="pDay" type="number" min="1" max="31" inputmode="numeric" placeholder="Automático" value="${S.settings.payDayManual || ''}" style="max-width:110px"></div></div>
+    <p class="sub" style="margin:-6px 4px 16px">Déjalo vacío para que la app lo deduzca de tus nóminas${np ? ` (próxima estimada: ${fmtDateLong(np.date)})` : ''}. Si cae en fin de semana, se adelanta al viernes.</p>
+    <div class="sub" style="margin:0 4px 6px">NÓMINA COBRADA A FINAL DE MES</div>
+    <div class="form"><div class="field"><label style="width:auto;flex:1">Contarla en el mes siguiente</label><label class="switch"><input type="checkbox" id="pOn" ${c.on ? 'checked' : ''}><i></i></label></div>
+      <div class="field"><label style="width:auto;flex:1">Si llega a partir del día</label><input id="pFrom" type="number" min="15" max="31" inputmode="numeric" value="${c.day}" style="max-width:90px"></div>
+      <div class="field"><label style="width:auto;flex:1">Y es de al menos</label><input id="pMin" inputmode="decimal" value="${c.min}" style="max-width:110px"></div></div>
+    <div class="sub" style="margin:0 4px 8px">Categorías que cuentan como nómina</div>
+    <div class="list">${catsOf('ingreso').map(k => `<label class="item" style="cursor:pointer"><span class="chk" style="margin:0"><input type="checkbox" data-pcat="${k.id}" ${c.cats.includes(k.id) ? 'checked' : ''}><i></i></span><div class="grow"><div class="t">${esc(k.name)}</div></div></label>`).join('')}</div>
+    <p class="sub" style="margin:0 4px">Así, si cobras el 30 de septiembre y el 1 de noviembre, octubre tiene una nómina y no dos (y septiembre no se queda sin ella). La fecha real del movimiento y los saldos no cambian. Un movimiento concreto también se puede mover de mes desde su ficha.</p>`);
+}
+function antSetSheet() {
+  const c = antCfg();
+  openSheet(`<div class="sheet-h"><button data-close style="color:var(--ink2);font-weight:500">Cancelar</button><h3>Gastos hormiga</h3><button data-act="antSave">Guardar</button></div>
+    <div class="form"><div class="field"><label style="width:auto;flex:1">Cuenta como hormiga si es menor de</label><input id="aLim" inputmode="decimal" value="${c.limit}" style="max-width:90px"></div>
+    <div class="field"><label style="width:auto;flex:1">Máximo por semana</label><input id="aGoal" inputmode="decimal" value="${c.goal}" style="max-width:90px"></div></div>
+    <p class="sub" style="margin:-6px 4px">La semana va de lunes a domingo. No cuentan los recibos.</p>`);
+}
+
+/* ---------- Ficha del movimiento: elegir el mes en que cuenta ---------- */
+function periodField() {
+  if (form.type === 'transfer') return '';
+  const base = ymOf(form.date), auto = periodOf({...form, period: undefined, amount: +form.amount || 0});
+  const opts = [['', `Automático (${monthName(auto)})`], [addMonths(base, -1), monthName(addMonths(base, -1))], [base, monthName(base)], [addMonths(base, 1), monthName(addMonths(base, 1))]];
+  return `<div class="field"><label>Cuenta en</label><select id="fPeriod">${opts.map(([v, l]) => `<option value="${v}" ${(form.period || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+}
+
+/* ---------- Eventos 1.3 ---------- */
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act="paySet"],[data-act="paySave"],[data-act="antSet"],[data-act="antSave"]'); if (!el) return;
+  const a = el.dataset.act;
+  if (a === 'paySet') return paySetSheet();
+  if (a === 'antSet') return antSetSheet();
+  if (a === 'paySave') {
+    const c = payShiftCfg(), d = +$('#pDay').value;
+    S.settings.payDayManual = d >= 1 && d <= 31 ? d : null;
+    c.on = $('#pOn').checked; c.day = clamp(+$('#pFrom').value || 25, 15, 31); c.min = parseAmount($('#pMin').value) || 0;
+    c.cats = $$('[data-pcat]').filter(i => i.checked).map(i => i.dataset.pcat);
+    save(); closeSheet(); render(); return toast('Nómina configurada');
+  }
+  if (a === 'antSave') { S.settings.ant = {limit: parseAmount($('#aLim').value) || 5, goal: parseAmount($('#aGoal').value) || 20}; save(); closeSheet(); render(); }
 });

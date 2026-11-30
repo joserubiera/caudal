@@ -1,5 +1,5 @@
 /* Caudal service worker: funciona sin conexión y se actualiza en segundo plano */
-const VERSION = 'caudal-v1.2.1';
+const VERSION = 'caudal-v1.3.1';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png',

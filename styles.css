@@ -363,3 +363,23 @@ details summary::after{content:" ›";color:var(--ink3)}
 .src-card{border-left:3px solid var(--line)}
 .src-card.ok{border-left-color:var(--pos)}
 .src-card.new{border-left-color:var(--gold)}
+.pend-banner.warnb{background:color-mix(in srgb,var(--warn) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 40%,transparent)}
+.pend-banner.warnb .pb-n{background:var(--warn);color:#fff}
+.dup-card{padding:12px 14px}
+.dup-row{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line2)}
+.dup-row:last-of-type{border-bottom:0}
+.dup-row .t{font-size:15px;font-weight:500}.dup-row .s{font-size:12px;color:var(--ink3);margin-top:2px}
+
+/* ===== Caudal 1.3 ===== */
+.pay-card{border-top:3px solid var(--pos)}
+.pay-card.bad{border-top-color:var(--neg)}
+.card .pill[data-act]{cursor:pointer}
+.sbars{display:grid;grid-template-columns:repeat(12,1fr);gap:4px;height:70px;margin-top:14px}
+.sb{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0}
+.sb-col{position:relative;flex:1;width:100%;max-width:16px}
+.sb-col::after{content:"";position:absolute;left:-2px;right:-2px;top:50%;height:1px;background:var(--line)}
+.sb-col i{position:absolute;left:0;right:0;border-radius:3px;background:var(--pos);min-height:1px}
+.sb-col i.neg{background:var(--neg)}
+.sb span{font-size:9px;color:var(--ink3);text-transform:uppercase}
+.ant{border-top:3px solid var(--gold)}
+.chips.accs{flex-wrap:wrap;overflow:visible;margin:0;padding-left:0;padding-right:0}
