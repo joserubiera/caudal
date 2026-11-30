@@ -1,9 +1,9 @@
 /* Caudal service worker: funciona sin conexión y se actualiza en segundo plano */
-const VERSION = 'caudal-v1.0.0';
+const VERSION = 'caudal-v1.2.1';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png',
-  './icons/icon-maskable-512.png', './icons/icon.svg', './vendor/exceljs.min.js'
+  './icons/icon-maskable-512.png', './icons/icon.svg', './vendor/exceljs.min.js', './vendor/xlsx.full.min.js'
 ];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(ASSETS)));
